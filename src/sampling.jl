@@ -97,6 +97,32 @@ function sweep_vp(rng::AbstractRNG, P::PsfProblem, z, xstar, εs; trials::Int, p
 end
 
 """
+    probe_vp(rng, P, z, xstar, εs; trials, positive = false) -> Vector{NamedTuple}
+
+One record per sampled x at ℓ₂-distance ε from x⋆ (`trials` per ε), for analyses in any
+topology: `(eps, dx = ‖x − x⋆‖, dy = ‖ŷ(x) − ŷ(x⋆)‖, λmin = λ_min(H_vp(x)),
+env_vp = ‖H_vp(x) − H_vp(x⋆)‖, env_lift = ‖H(θ(x)) − H(θ(x⋆))‖, β = β(x))`.
+The lifted distance is then ρ̄(θ(x), θ(x⋆)) = (σ2‖ŷ(x⋆)‖ + σ1) dx + σ1 dy.
+"""
+function probe_vp(rng::AbstractRNG, P::PsfProblem, z, xstar, εs; trials::Int, positive::Bool = false)
+    p = nblocks(P)
+    ystar = yhat(P, xstar, z)
+    Hl_star = hessian(P, xstar, ystar, z)
+    Hvp_star = schur_x(Hl_star, p)
+    recs = NamedTuple[]
+    for ε in εs, _ in 1:trials
+        x = perturb_l2(rng, xstar, ε; positive)
+        y = yhat(P, x, z)
+        Hl = hessian(P, x, y, z)
+        Hvp = schur_x(Hl, p)
+        push!(recs, (eps = ε, dx = norm(x - xstar), dy = norm(y - ystar), λmin = eigmin(Symmetric(Hvp)),
+                     env_vp = symnorm(Hvp - Hvp_star), env_lift = symnorm(Hl - Hl_star),
+                     β = coupling_beta(P, x, z; H = Hl)))
+    end
+    return identity.(recs)
+end
+
+"""
     tmap(f, xs; label = "")
 
 Threaded `map` preserving order (start Julia with `-t auto`). Prints progress if `label`

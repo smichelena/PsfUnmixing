@@ -118,3 +118,21 @@ end
         end
     end
 end
+
+@testset "Theorem 2′ draft (lifted topology): pointwise validity" begin
+    rng = Xoshiro(5)
+    for normalized in (false, true), (p, q) in ((2, 1), (2, 2))
+        P = test_problem(rng; p, q, normalized)
+        xs, ys = fill((P.xmin + P.xmax) / 2, p), ones(ncoef(P))
+        s = dictionary(P, xs) * ys
+        w = 0.05 * norm(s) / sqrt(length(s)) * randn(rng, length(s))
+        z = s + w
+        S, b = spectral_constants(P; nx = 21), vp_base_point(P, xs, ys, z, w)
+        recs = probe_vp(rng, P, z, xs, collect(logrange(1e-4, 0.3, 8)) .* norm(xs); trials = 6)
+        for r in recs
+            ρ = (S.σ2 * b.yhat_norm + S.σ1) * r.dx + S.σ1 * r.dy
+            @test vp_certified_envelope_lifted(ρ, S, b) <= r.λmin
+            @test b.λvp - (1 + r.β) * (1 + coupling_beta(P, xs, z)) * r.env_lift <= r.λmin + 1e-9 * abs(b.λvp)
+        end
+    end
+end

@@ -152,3 +152,21 @@ function vp_stability_bound(S, ynorm, Jtw_vp, α_vp, σ̃min, wterm)
     E = Jtw_vp / α_vp
     return (S.σ2 * ynorm + S.σ1) * E + S.σ1 * wterm / σ̃min + S.σ1^2 * E * ynorm / σ̃min
 end
+
+"""
+    vp_certified_envelope_lifted(ρ, S, b; βΩ = nothing)
+
+DRAFT Theorem 2′ in the lifted topology: lower bound on λ_min(H_vp(x)) for every x with
+ρ̄(θ(x), θ̄) ≤ ρ, where ρ̄ is the unmixing metric at the base ȳ = ŷ(x⋆). No lift constant
+c_vp is involved. K bounds β over that set through the same envelope, using
+‖x − x⋆‖ ≤ ρ/(σ2‖ȳ‖ + σ1) for σ_min(A(x)); pass `βΩ` to use the uniform K_Ω = (1 + βΩ)² instead.
+"""
+function vp_certified_envelope_lifted(ρ, S, b; βΩ = nothing)
+    c = ls_envelope_coefficients(S, b.yhat_norm, b.r_norm; Jnorm = b.J_norm, cr0 = b.cr0)
+    E = ls_envelope(c, ρ)
+    βΩ === nothing || return b.λvp - (1 + βΩ)^2 * E
+    σ̃ = b.smin - S.σ1 * ρ / (S.σ2 * b.yhat_norm + S.σ1)
+    σ̃ <= 0 && return -Inf
+    K = (1 + b.Hxy_norm / b.smin^2) * (1 + (b.Hxy_norm + E) / σ̃^2)
+    return b.λvp - K * E
+end
