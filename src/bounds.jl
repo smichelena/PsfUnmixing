@@ -44,18 +44,24 @@ local_cr0(P::PsfProblem, x, ynorm) =
 # ------------------------------------------- Lemma projected-envelope and Theorem radii-comparison
 
 """
+    coupling_beta(P, x, z; H = hessian_lifted(P, x, z))
+
+`β(x) = ‖∇²_{xy}L(θ(x))‖ ‖∇²_{yy}L(θ(x))⁻¹‖ = ‖H_xy(θ(x))‖ / σ_min(A(x))²` (∇²_{yy}L = AᵀA).
+Pass the lifted Hessian `H` if it is already available.
+"""
+function coupling_beta(P::PsfProblem, x, z; H = hessian_lifted(P, x, z))
+    p = nblocks(P)
+    return opnorm(H[1:p, (p+1):end]) / minimum(svdvals(dictionary(P, x)))^2
+end
+
+"""
     coupling_K(P, x, z)
 
-Pointwise coupling factor from the proof of Lemma thm:projected-envelope,
-`K(x) = (1 + ‖∇²_{xy}L(θ(x))‖ ‖∇²_{yy}L(θ(x))⁻¹‖)²`. Since ∇²_{yy}L = AᵀA, the second
-factor is σ_min(A(x))⁻² (the Lemma statement writes σ_min(A(x))⁻¹).
+Pointwise coupling factor `K(x) = (1 + β(x))²` of Lemma thm:projected-envelope. The two-point
+version of the Lemma uses `(1 + β(x))(1 + β(x′)) ≤ max{K(x), K(x′)}`. (The submitted Lemma
+writes σ_min(A(x))⁻¹ where ‖∇²_{yy}L⁻¹‖ = σ_min(A(x))⁻².)
 """
-function coupling_K(P::PsfProblem, x, z)
-    p = nblocks(P)
-    H = hessian_lifted(P, x, z)
-    smin = minimum(svdvals(dictionary(P, x)))
-    return (1 + opnorm(H[1:p, (p+1):end]) / smin^2)^2
-end
+coupling_K(P::PsfProblem, x, z) = (1 + coupling_beta(P, x, z))^2
 
 "`c_vp = (σ2 + σ1²/σ̃min)‖y⋆‖ + σ1` (Eq. rho-lift-bound); σ̃min = min_Ω σ_min(A(x))."
 c_vp(S, ynorm, σ̃min) = (S.σ2 + S.σ1^2 / σ̃min) * ynorm + S.σ1
@@ -67,6 +73,51 @@ Thm. radii-comparison: `√k_vp r_LS / c ≤ r_vp ≤ k_vp r_LS / c`, with `c = 
 paper. Returns `(lower, upper)`.
 """
 vp_radius_bounds(r_ls, k_vp, c) = (lower = sqrt(k_vp) * r_ls / c, upper = k_vp * r_ls / c)
+
+# ------------------------------------------- DRAFT Theorem 2′ (theorem_two_proposal.md, §5)
+
+"""
+    vp_base_point(P, xs, ys, z, w) -> NamedTuple
+
+Quantities at the lifted base point θ̄ = θ(x⋆) = (x⋆, ŷ(x⋆)) used by `vp_certified_envelope`:
+λ_min of H_vp(x⋆) and of H(θ̄), ‖ŷ(x⋆)‖, ‖y⋆‖, ‖r(θ̄)‖, ‖w‖, ‖J(θ̄)‖, local c_{r,0},
+‖H_xy(θ̄)‖ and σ_min(A(x⋆)).
+"""
+function vp_base_point(P::PsfProblem, xs, ys, z, w)
+    p = nblocks(P)
+    A = dictionary(P, xs)
+    ŷ = A \ z
+    H = hessian(P, xs, ŷ, z)
+    return (λvp = eigmin(Symmetric(schur_x(H, p))), λ = eigmin(Symmetric(H)),
+            yhat_norm = norm(ŷ), ystar_norm = norm(ys), r_norm = norm(z - A * ŷ), w_norm = norm(w),
+            J_norm = opnorm(jacobian(P, xs, ŷ)), cr0 = local_cr0(P, xs, norm(ŷ)),
+            Hxy_norm = opnorm(H[1:p, (p+1):end]), smin = minimum(svdvals(A)))
+end
+
+"""
+    vp_certified_envelope(ε, S, b)
+
+DRAFT Theorem 2′: lower bound on λ_min(H_vp(x)) valid for every ‖x − x⋆‖ ≤ ε, where `S` are
+spectral constants valid on B(x⋆, ε) (local or global) and `b = vp_base_point(...)`:
+
+    σ̃ = σ_min(A⋆) − σ1 ε                                  (Weyl; bound on σ_min(A(x)) over B_ε)
+    c̄_vp = σ2‖ŷ⋆‖ + σ1 + σ1²‖y⋆‖/σ̃ + 2σ1²‖w‖/σ̃²         (lift constant, §4)
+    E = c̄1 ρ + c̄2 ρ²,  ρ = c̄_vp ε                         (Thm 1 at base θ̄)
+    K = (1 + ‖H_xy(θ̄)‖/σ_min(A⋆)²)(1 + (‖H_xy(θ̄)‖ + E)/σ̃²)   (two-point Lemma 2′, β bounded on B_ε)
+    bound = λ_min(H_vp(x⋆)) − K E
+
+Returns -Inf when σ̃ ≤ 0. With local constants the bound decreases in ε and its zero is the
+certified radius (largest fixed point r = ε_vp(r)).
+"""
+function vp_certified_envelope(ε, S, b)
+    σ̃ = b.smin - S.σ1 * ε
+    σ̃ <= 0 && return -Inf
+    c = ls_envelope_coefficients(S, b.yhat_norm, b.r_norm; Jnorm = b.J_norm, cr0 = b.cr0)
+    cvp = S.σ2 * b.yhat_norm + S.σ1 + S.σ1^2 * b.ystar_norm / σ̃ + 2S.σ1^2 * b.w_norm / σ̃^2
+    E = ls_envelope(c, cvp * ε)
+    K = (1 + b.Hxy_norm / b.smin^2) * (1 + (b.Hxy_norm + E) / σ̃^2)
+    return b.λvp - K * E
+end
 
 """
     vp_curvature_envelope(ε, S, ynorm, Jnorm, yhat_norm, smax_A, smin_A, wnorm)

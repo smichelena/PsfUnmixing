@@ -45,7 +45,9 @@ julia --project=scripts scripts/plot_basins_ls.jl           # figure → figures
 
 `fig:basin-visualization` (`basin_visualization_moved.pdf`) is a schematic and is not
 generated here. `scripts/explore_theorem2.jl` is an exploratory diagnostic for the Theorem 2
-revision (coupling constant K, candidate noisy/coupled radius, current vs. normalized kernel). Costs are indicative, on 20 threads.
+revision (coupling constant K, candidate noisy/coupled radius, current vs. normalized kernel);
+`gen_theorem2_envelopes.jl` / `plot_theorem2_envelopes.jl` produce the preliminary envelope figure
+for the draft Theorem 2′ (`figures/prelim_theorem2_envelopes_*.pdf`). Costs are indicative, on 20 threads.
 
 **Configuration.** Constants shared by all experiments (kernel width range, interval, minimal
 separation Δ, dictionary seed) live in `scripts/setup.jl`. Each `gen_*.jl` starts with a

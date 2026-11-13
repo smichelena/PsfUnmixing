@@ -97,3 +97,24 @@ end
     @test meta["n"] == "3"
     @test select(tab; a = 2).c == ["y"]
 end
+
+@testset "Theorem 2′ draft: bounds lie below the sampled minimum eigenvalue" begin
+    rng = Xoshiro(4)
+    for normalized in (false, true), (p, q) in ((2, 1), (2, 2))
+        P = test_problem(rng; p, q, normalized)
+        xs, ys = fill((P.xmin + P.xmax) / 2, p), ones(ncoef(P))
+        s = dictionary(P, xs) * ys
+        w = 0.05 * norm(s) / sqrt(length(s)) * randn(rng, length(s))
+        z = s + w
+        εs = collect(logrange(1e-4, 0.3, 8)) .* norm(xs)
+        sw = sweep_vp(rng, P, z, xs, εs; trials = 10)
+        b = vp_base_point(P, xs, ys, z, w)
+        @test b.λvp ≈ sw.λstar
+        @test all(sw.lemma .<= sw.λmin .+ 1e-9 * abs(sw.λstar))
+        @test vp_certified_envelope(0.0, spectral_constants(P; nx = 11, center = xs, radius = 0.0), b) ≈ b.λvp
+        for (i, ε) in enumerate(εs)
+            S = spectral_constants(P; nx = 11, center = xs, radius = ε)
+            @test vp_certified_envelope(ε, S, b) <= sw.λmin[i]
+        end
+    end
+end

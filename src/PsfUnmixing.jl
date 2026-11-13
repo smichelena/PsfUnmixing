@@ -39,7 +39,8 @@ export yhat, residual_vp, loss_vp, jacobian_vp, hessian_lifted, hessian_vp, schu
 # constants and bounds
 export block_norm_sup, spectral_constants, rho, rho_norm, coherence
 export ls_envelope_coefficients, ls_envelope, ls_radius, local_cr0
-export coupling_K, c_vp, vp_radius_bounds, vp_curvature_envelope
+export coupling_beta, coupling_K, c_vp, vp_radius_bounds, vp_curvature_envelope
+export vp_base_point, vp_certified_envelope
 export ls_stability_bound, vp_stability_bound
 # sampling, solvers, io
 export seeded_rng, noise, perturb_rho, perturb_l2, sweep_ls, sweep_vp, tmap, meanstd, summarize

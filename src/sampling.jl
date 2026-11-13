@@ -65,27 +65,35 @@ function sweep_ls(rng::AbstractRNG, P::PsfProblem, z, xstar, ystar, S, εs; tria
 end
 
 """
-    sweep_vp(rng, P, z, xstar, εs; trials, positive = false) -> (; λstar, λmin, env_vp, env_lift)
+    sweep_vp(rng, P, z, xstar, εs; trials, positive = false)
+        -> (; λstar, βstar, λmin, env_vp, env_lift, lemma)
 
 Variable-projection landscape probe. For each ε, draw `trials` points x at ℓ₂-distance ε
-(see `perturb_l2`) and record the smallest projected-Hessian eigenvalue `λmin`, the Weyl
-envelope `env_vp = ‖H_vp(x) − H_vp(x⋆)‖`, and the lifted envelope
-`env_lift = ‖H(θ(x)) − H(θ(x⋆))‖` of Lemma thm:projected-envelope. `λstar = λ_min(H_vp(x⋆))`.
+(see `perturb_l2`) and record:
+- `λmin`: smallest projected-Hessian eigenvalue;
+- `env_vp`: largest Weyl envelope ‖H_vp(x) − H_vp(x⋆)‖;
+- `env_lift`: largest lifted envelope ‖H(θ(x)) − H(θ(x⋆))‖ (Lemma thm:projected-envelope with K = 1);
+- `lemma`: smallest two-point Lemma bound λ_min(H_vp(x⋆)) − (1 + β(x))(1 + β(x⋆))‖H(θ(x)) − H(θ(x⋆))‖.
+`λstar = λ_min(H_vp(x⋆))`, `βstar = β(x⋆)` (see `coupling_beta`).
 """
 function sweep_vp(rng::AbstractRNG, P::PsfProblem, z, xstar, εs; trials::Int, positive::Bool = false)
-    p = nblocks(P)
+    p, n = nblocks(P), length(εs)
     Hl_star = hessian_lifted(P, xstar, z)
     Hvp_star = schur_x(Hl_star, p)
-    λmin, env_vp, env_lift = fill(Inf, length(εs)), fill(-Inf, length(εs)), fill(-Inf, length(εs))
+    λstar = eigmin(Symmetric(Hvp_star))
+    βstar = coupling_beta(P, xstar, z; H = Hl_star)
+    λmin, env_vp, env_lift, lemma = fill(Inf, n), fill(-Inf, n), fill(-Inf, n), fill(Inf, n)
     for (i, ε) in enumerate(εs), _ in 1:trials
         x = perturb_l2(rng, xstar, ε; positive)
         Hl = hessian_lifted(P, x, z)
         Hvp = schur_x(Hl, p)
+        Δlift = symnorm(Hl - Hl_star)
         λmin[i] = min(λmin[i], eigmin(Symmetric(Hvp)))
         env_vp[i] = max(env_vp[i], symnorm(Hvp - Hvp_star))
-        env_lift[i] = max(env_lift[i], symnorm(Hl - Hl_star))
+        env_lift[i] = max(env_lift[i], Δlift)
+        lemma[i] = min(lemma[i], λstar - (1 + coupling_beta(P, x, z; H = Hl)) * (1 + βstar) * Δlift)
     end
-    return (λstar = eigmin(Symmetric(Hvp_star)), λmin, env_vp, env_lift)
+    return (; λstar, βstar, λmin, env_vp, env_lift, lemma)
 end
 
 """
