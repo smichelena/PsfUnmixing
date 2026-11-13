@@ -1,36 +1,48 @@
+"""
+    PsfUnmixing
+
+Library behind "Local Geometry of Least Squares for Unmixing Signals with
+Parameter-Dependent Dictionaries". Files, in dependency order:
+
+- `kernels.jl`    u-Laplace PSFs and their shape derivatives (unit-speed reparametrization)
+- `dictionary.jl` random spike locations with minimal separation Δ
+- `model.jl`      A(x), residual, Jacobian, Hessian; variable-projection counterparts
+- `constants.jl`  spectral constants σ_k, unmixing metric ρ, coherence μ_k
+- `bounds.jl`     analytical bounds (Thm. 1, Lemma/Thm. 2 ingredients, stability)
+- `sampling.jl`   noise, perturbations, Monte Carlo landscape probes, threaded map
+- `solvers.jl`    Levenberg–Marquardt, traced LM / Gauss–Newton / gradient descent
+- `io.jl`         self-describing CSV tables
+"""
 module PsfUnmixing
 
-include("coherence.jl")
+using LinearAlgebra, Random, Statistics
+using QuadGK: quadgk
+using LeastSquaresOptim: LeastSquaresProblem, LevenbergMarquardt, optimize!
 
-export mu, coherence, interference
-
-include("gauss.jl")
-
-export g_0, g_1, g_2, g_0_n, g_1_n, g_2_n, u_g, s_g
-
-include("lorentz.jl")
-
-export l_0_n, l_1_n, l_2_n, u_l, s_l, l_0, l_1, l_2
-
-include("laplace.jl")
-
-export laplace_0, laplace_1, laplace_2, laplace_3, laplace_0_n, laplace_1_n, laplace_2_n, laplace_3_n, u_laplace, s_laplace
-
+include("kernels.jl")
+include("dictionary.jl")
 include("model.jl")
+include("constants.jl")
+include("bounds.jl")
+include("sampling.jl")
+include("solvers.jl")
+include("io.jl")
 
-export generate_spike_groups, min_separation, single_block, multi_block
+# kernels
+export LaplaceKernel, UnitSpeedLaplaceKernel, kernel_derivs, psf, width, arclength
+# dictionary and model
+export generate_spike_groups, min_separation
+export PsfProblem, nblocks, ncoef, blockranges, atoms, dictionary, block
+export residual, loss, jacobian, hessian
+export yhat, residual_vp, loss_vp, jacobian_vp, hessian_lifted, hessian_vp, schur_x
+# constants and bounds
+export block_norm_sup, spectral_constants, rho, rho_norm, coherence
+export ls_envelope_coefficients, ls_envelope, ls_radius, local_cr0
+export coupling_K, c_vp, vp_radius_bounds, vp_curvature_envelope
+export ls_stability_bound, vp_stability_bound
+# sampling, solvers, io
+export seeded_rng, noise, perturb_rho, perturb_l2, sweep_ls, sweep_vp, tmap, meanstd, summarize
+export lm_ls, lm_vp, trace_lm, trace_gn, trace_gd
+export save_table, load_table, select
 
-include("basins.jl")
-
-export constants_unprojected, constants_projected,
-	constants_unprojected_partial, extreme_eigenvalues, lipschitz_manifold_map,
-	lipschitz_coherence, lipschitz_total_coherence
-
-include("monte_carlo.jl")
-
-export monte_carlo_unprojected, add_noise_snr, random_perturbation,
-	run_solver_unprojected, monte_carlo_projected,
-	monte_carlo_RMSE_projected, random_perturbation_projected,
-	gradient_descent_projected, loss_projected, block_diag
-
-end # module PsfUnmixing
+end
