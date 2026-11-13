@@ -17,6 +17,7 @@ module PsfUnmixing
 
 using LinearAlgebra, Random, Statistics
 using QuadGK: quadgk
+using SpecialFunctions: gamma
 using LeastSquaresOptim: LeastSquaresProblem, LevenbergMarquardt, optimize!
 
 include("kernels.jl")
@@ -29,7 +30,7 @@ include("solvers.jl")
 include("io.jl")
 
 # kernels
-export LaplaceKernel, UnitSpeedLaplaceKernel, kernel_derivs, psf, width, arclength
+export LaplaceKernel, UnitSpeedLaplaceKernel, NormalizedLaplaceKernel, kernel_derivs, psf, width, arclength
 # dictionary and model
 export generate_spike_groups, min_separation
 export PsfProblem, nblocks, ncoef, blockranges, atoms, dictionary, block

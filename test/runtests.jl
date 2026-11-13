@@ -8,14 +8,15 @@ Aref(P, x) = reduce(hcat, [[kernel_derivs(P.kernel, x[i], t - c)[1] for t in P.t
 Lref(P, z, θ) = (p = nblocks(P); sum(abs2, z - Aref(P, θ[1:p]) * θ[(p+1):end]) / 2)
 Lvp_ref(P, z, x) = (A = Aref(P, x); sum(abs2, z - A * ((A' * A) \ (A' * z))) / 2)
 
-function test_problem(rng; u = 2.0, p = 2, q = 2, N = 200)
-    K = UnitSpeedLaplaceKernel(u, 1e-2)
+function test_problem(rng; u = 2.0, p = 2, q = 2, N = 200, normalized = false)
+    K = normalized ? NormalizedLaplaceKernel(u, 1e-2; scale = 0.1) : UnitSpeedLaplaceKernel(u, 1e-2)
     locs = generate_spike_groups(rng, -0.8, 0.8, 0.1, p, q)
     return PsfProblem(K, collect(range(-1, 1, length = N)), locs, 0.0, arclength(K, 5e-2))
 end
 
 @testset "kernels" begin
-    for K in (LaplaceKernel(2.0), LaplaceKernel(0.5), UnitSpeedLaplaceKernel(5.0, 1e-3)), τ in (-0.02, 0.003, 0.05)
+    for K in (LaplaceKernel(2.0), LaplaceKernel(0.5), UnitSpeedLaplaceKernel(5.0, 1e-3),
+              NormalizedLaplaceKernel(2.0, 1e-3), NormalizedLaplaceKernel(0.5, 1e-3; scale = 0.1)), τ in (-0.02, 0.003, 0.05)
         x0 = K isa LaplaceKernel ? 0.01 : 0.2
         for k in 1:3
             ad = ForwardDiff.derivative(x -> kernel_derivs(K, x, τ)[k], x0)
@@ -28,6 +29,16 @@ end
         w = width(K, x)   # integrate in s = t/w so quadgk resolves the narrow kernel
         @test quadgk(s -> w * kernel_derivs(K, x, w * s)[2]^2, -Inf, 0.0, Inf)[1] ≈ 1 rtol = 1e-6
         @test arclength(K, width(K, x)) ≈ x atol = 1e-12
+    end
+    # normalized kernel: unit energy, unit speed, atom ⟂ its own shape derivative
+    for u in (0.5, 2.0, 5.0), s in (0.0, 0.4)
+        K = NormalizedLaplaceKernel(u, 1e-3)
+        w = width(K, s)
+        I(f) = quadgk(v -> w * f(kernel_derivs(K, s, w * v)), -Inf, 0.0, Inf)[1]
+        @test I(g -> g[1]^2) ≈ 1 rtol = 1e-6
+        @test I(g -> g[2]^2) ≈ 1 rtol = 1e-6
+        @test abs(I(g -> g[1] * g[2])) < 1e-8
+        @test arclength(K, width(K, s)) ≈ s atol = 1e-12
     end
 end
 
@@ -43,8 +54,8 @@ end
 
 @testset "model derivatives" begin
     rng = Xoshiro(2)
-    for (u, p, q) in ((2.0, 2, 2), (0.5, 3, 1))
-        P = test_problem(rng; u, p, q)
+    for (u, p, q, normalized) in ((2.0, 2, 2, false), (0.5, 3, 1, false), (2.0, 2, 2, true))
+        P = test_problem(rng; u, p, q, normalized)
         x = P.xmin .+ (P.xmax - P.xmin) .* rand(rng, p)
         y = 1 .+ 0.3randn(rng, ncoef(P))
         z = dictionary(P, x .+ 0.01) * ones(ncoef(P)) .+ 0.05randn(rng, length(P.t))

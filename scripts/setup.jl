@@ -20,16 +20,19 @@ const DELTA = 5e-3              # minimal separation Δ
 const DICT_SEED = 20250208      # one dictionary per (p, q), shared by all experiments
 
 """
-    paper_problem(; u, p, q, N, Δ = DELTA, dict_rng = MersenneTwister(DICT_SEED + 10_000p + q))
+    paper_problem(; u, p, q, N, Δ = DELTA, dict_rng = MersenneTwister(DICT_SEED + 10_000p + q),
+                  kernel = UnitSpeedLaplaceKernel(u, WMIN))
 
-Instance of Sec. V: unit-speed u-Laplace kernel, N samples on [-T, T], and a random
-dictionary of p blocks of q spikes with minimal separation Δ. By default the dictionary
-depends only on (p, q) and reproduces the dictionaries of the submitted basin and trace
-figures bit for bit. The pre-refactor stability and convergence-region scripts used
+Instance of Sec. V: N samples on [-T, T], a random dictionary of p blocks of q spikes with
+minimal separation Δ, and Ω = [arclength(WMIN), arclength(WMAX)]^p in the kernel's shape
+coordinate (unit-speed u-Laplace kernel by default). By default the dictionary depends only on
+(p, q) and reproduces the dictionaries of the submitted basin and trace figures bit for bit.
+The pre-refactor stability and convergence-region scripts used
 `MersenneTwister(1234 + 1_000_000p + 10_000q)` and `MersenneTwister(20250209 + 10_000p + q)`.
 """
-function paper_problem(; u, p, q, N, Δ = DELTA, dict_rng = MersenneTwister(DICT_SEED + 10_000p + q))
-    K = UnitSpeedLaplaceKernel(u, WMIN)
+function paper_problem(; u, p, q, N, Δ = DELTA, dict_rng = MersenneTwister(DICT_SEED + 10_000p + q),
+                       kernel = UnitSpeedLaplaceKernel(u, WMIN))
+    K = kernel
     locs = generate_spike_groups(dict_rng, -T, T, Δ, p, q)
     return PsfProblem(K, collect(range(-T, T, length = N)), locs, arclength(K, WMIN), arclength(K, WMAX))
 end

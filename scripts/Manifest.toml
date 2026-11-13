@@ -485,7 +485,7 @@ uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 version = "1.11.0"
 
 [[deps.PsfUnmixing]]
-deps = ["LeastSquaresOptim", "LinearAlgebra", "QuadGK", "Random", "Statistics"]
+deps = ["LeastSquaresOptim", "LinearAlgebra", "QuadGK", "Random", "SpecialFunctions", "Statistics"]
 path = ".."
 uuid = "7bee0662-13ca-4f7b-8e2e-dd79f6e95b17"
 version = "0.2.0"

@@ -44,7 +44,8 @@ julia --project=scripts scripts/plot_basins_ls.jl           # figure → figures
 | `fig:convergence_regions`     | `tsp_convergence_regions.pdf`                              | `gen_convergence_regions.jl`| `plot_convergence_regions.jl`| hours |
 
 `fig:basin-visualization` (`basin_visualization_moved.pdf`) is a schematic and is not
-generated here. Costs are indicative, on 20 threads.
+generated here. `scripts/explore_theorem2.jl` is an exploratory diagnostic for the Theorem 2
+revision (coupling constant K, candidate noisy/coupled radius, current vs. normalized kernel). Costs are indicative, on 20 threads.
 
 **Configuration.** Constants shared by all experiments (kernel width range, interval, minimal
 separation Δ, dictionary seed) live in `scripts/setup.jl`. Each `gen_*.jl` starts with a
@@ -67,7 +68,7 @@ submitted figures exactly. Every Monte Carlo job draws from its own stream
 
 | File            | Contents (paper reference) |
 |-----------------|----------------------------|
-| `kernels.jl`    | u-Laplace PSF and its shape derivatives up to order 3; unit-speed reparametrization (Sec. IV-B) |
+| `kernels.jl`    | u-Laplace PSF and its shape derivatives up to order 3; unit-speed reparametrization (Sec. IV-B); unit-energy `NormalizedLaplaceKernel` (atom ⟂ its shape derivative) |
 | `dictionary.jl` | random spike locations with minimal separation Δ (Sec. V) |
 | `model.jl`      | `PsfProblem`, A(x) and derivatives, residual, Jacobian, Hessian (Thm. 1 proof); ŷ(x), projected residual, Kaufman Jacobian, H(θ(x)), H_vp (Eq. projected-hessian) |
 | `constants.jl`  | σ_k (Lemma thm:sigmas), unmixing metric ρ (Eq. rho), coherence μ_k (Thm. coherence) |
