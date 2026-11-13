@@ -170,3 +170,58 @@ function vp_certified_envelope_lifted(ρ, S, b; βΩ = nothing)
     K = (1 + b.Hxy_norm / b.smin^2) * (1 + (b.Hxy_norm + E) / σ̃^2)
     return b.λvp - K * E
 end
+
+# ------------------------------------------- REVISED Theorem 1 constants (envelope_refining.md)
+
+"""
+    residual_first_order(P, S, x, y) -> γ_r
+
+Exact first-order coefficient of the residual-Hessian variation at the base θ = (x, y), in the
+unmixing metric ρ = a‖Δx‖ + b‖Δy‖ (a = σ2‖y‖ + σ1, b = σ1): γ_r = sup_{ρ(Δθ) ≤ 1} ‖M_θ(J(θ)Δθ)‖,
+with M_θ = `residual_hessian`. The ρ-unit ball is the convex hull of the x- and y-unit balls
+(scaled by 1/a and 1/b), so γ_r = max(‖L_x‖/a, ‖L_y‖/b), where ‖L‖ = sup_{‖v‖=1} ‖Σₖ vₖ Lₖ‖ is
+bounded above by the spectral norm of [vec(L₁) … vec(Lₙ)] (returned value: a valid upper bound).
+"""
+function residual_first_order(P::PsfProblem, S, x, y)
+    p, d = nblocks(P), ncoef(P)
+    J = jacobian(P, x, y)
+    _, A1, A2 = atoms(P, x, Val(2))
+    L = [_residual_hessian(P, A1, A2, y, J[:, k]) for k in 1:(p+d)]
+    nrm(Ls) = opnorm(reduce(hcat, vec.(Ls)))
+    a, b = S.σ2 * norm(y) + S.σ1, S.σ1
+    return max(nrm(L[1:p]) / a, nrm(L[(p+1):end]) / b)
+end
+
+"""
+    theorem1_coefficients(S, ynorm, rnorm; Jnorm, γr = nothing) -> (; c1, c2, cr0, cr1, cr2)
+
+REVISED Theorem 1 envelope `‖H(θ) − H(θ̄)‖ ≤ c1 ρ + c2 ρ²` at a base θ̄ = (x̄, ȳ) with residual
+norm `rnorm` (= ‖w‖ at θ⋆), with ‖J(θ̄)‖ exact (`Jnorm`) and corrected norm-equivalence constants:
+`c_{r,1} = max(σ1‖ȳ‖/(σ2‖ȳ‖+σ1), σ0/σ1)`, `c_{r,2} = max((σ3‖ȳ‖+2σ2)/(σ2‖ȳ‖+σ1), σ2/σ1)`,
+`c1 = 2‖J‖ + c_{r,0}c_{r,1} + ‖r̄‖c_{r,2}`, `c2 = 1 + c_{r,1}c_{r,2}` (c_{r,0} = σ2‖ȳ‖ + 2σ1).
+With `γr` (see `residual_first_order`) the first-order part of T1 is exact:
+`c1 = 2‖J‖ + γr + ‖r̄‖c_{r,2}` and the Taylor remainder adds
+`c_{r,0}(σ2‖ȳ‖/(2a²) + σ1/(4ab))` to c2 (‖Δx‖² ≤ ρ²/a², ‖Δx‖‖Δy‖ ≤ ρ²/(4ab)).
+"""
+function theorem1_coefficients(S, ynorm, rnorm; Jnorm, γr = nothing)
+    a, b = S.σ2 * ynorm + S.σ1, S.σ1
+    cr0 = S.σ2 * ynorm + 2S.σ1
+    cr1 = max(S.σ1 * ynorm / a, S.σ0 / S.σ1)
+    cr2 = max((S.σ3 * ynorm + 2S.σ2) / a, S.σ2 / S.σ1)
+    γr === nothing && return (c1 = 2Jnorm + cr0 * cr1 + rnorm * cr2, c2 = 1 + cr1 * cr2, cr0, cr1, cr2)
+    return (c1 = 2Jnorm + γr + rnorm * cr2,
+            c2 = 1 + cr1 * cr2 + cr0 * (S.σ2 * ynorm / (2a^2) + S.σ1 / (4a * b)), cr0, cr1, cr2)
+end
+
+"""
+    vp_certified_envelope_lifted(ρ, S, b, c)
+
+As `vp_certified_envelope_lifted(ρ, S, b)` but with explicit Theorem 1 coefficients `c = (c1, c2)`
+at the base θ̄ (e.g. from `theorem1_coefficients`).
+"""
+function vp_certified_envelope_lifted(ρ, S, b, c)
+    E = c.c1 * ρ + c.c2 * ρ^2
+    σ̃ = b.smin - S.σ1 * ρ / (S.σ2 * b.yhat_norm + S.σ1)
+    σ̃ <= 0 && return -Inf
+    return b.λvp - (1 + b.Hxy_norm / b.smin^2) * (1 + (b.Hxy_norm + E) / σ̃^2) * E
+end

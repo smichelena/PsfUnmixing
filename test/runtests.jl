@@ -136,3 +136,28 @@ end
         end
     end
 end
+
+@testset "revised Theorem 1 envelope is valid (corrected and exact first-order residual)" begin
+    rng = Xoshiro(6)
+    for normalized in (false, true), (p, q) in ((2, 1), (2, 2))
+        P = test_problem(rng; p, q, normalized)
+        xs, ys = fill((P.xmin + P.xmax) / 2, p), ones(ncoef(P))
+        s = dictionary(P, xs) * ys
+        w = 0.05 * norm(s) / sqrt(length(s)) * randn(rng, length(s))
+        z = s + w
+        S = spectral_constants(P; nx = 50)
+        Jn = opnorm(jacobian(P, xs, ys))
+        variants = (theorem1_coefficients(S, norm(ys), norm(w); Jnorm = Jn),
+                    theorem1_coefficients(S, norm(ys), norm(w); Jnorm = Jn, γr = residual_first_order(P, S, xs, ys)))
+        Hstar = hessian(P, xs, ys, z)
+        θn = rho_norm(S, xs, ys)
+        for ε in logrange(1e-3, 0.5, 8) .* θn, _ in 1:5
+            x, y = perturb_rho(rng, S, xs, ys, ε)
+            ΔH = opnorm(hessian(P, x, y, z) - Hstar)
+            for c in variants
+                @test ΔH <= c.c1 * ε + c.c2 * ε^2
+            end
+        end
+        @test residual_hessian(P, xs, ys, z - s) + jacobian(P, xs, ys)' * jacobian(P, xs, ys) ≈ Hstar
+    end
+end

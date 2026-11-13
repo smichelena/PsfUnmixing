@@ -34,13 +34,14 @@ export LaplaceKernel, UnitSpeedLaplaceKernel, NormalizedLaplaceKernel, kernel_de
 # dictionary and model
 export generate_spike_groups, min_separation
 export PsfProblem, nblocks, ncoef, blockranges, atoms, dictionary, block
-export residual, loss, jacobian, hessian
+export residual, loss, jacobian, hessian, residual_hessian
 export yhat, residual_vp, loss_vp, jacobian_vp, hessian_lifted, hessian_vp, schur_x
 # constants and bounds
 export block_norm_sup, spectral_constants, rho, rho_norm, coherence
 export ls_envelope_coefficients, ls_envelope, ls_radius, local_cr0
 export coupling_beta, coupling_K, c_vp, vp_radius_bounds, vp_curvature_envelope
 export vp_base_point, vp_certified_envelope, vp_certified_envelope_lifted
+export residual_first_order, theorem1_coefficients
 export ls_stability_bound, vp_stability_bound
 # sampling, solvers, io
 export seeded_rng, noise, perturb_rho, perturb_l2, sweep_ls, sweep_vp, probe_vp, tmap, meanstd, summarize

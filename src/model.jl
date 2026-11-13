@@ -94,19 +94,32 @@ Full Hessian of the loss, `H = JᵀJ + Σₗ rₗ ∇²rₗ` (proof of Thm. leas
 """
 function hessian(P::PsfProblem, x, y, z)
     A, A1, A2 = atoms(P, x, Val(2))
-    r = z - A * y
     J = -hcat(blockcombine(P, A1, y), A)
-    H = J' * J
+    return J' * J + _residual_hessian(P, A1, A2, y, z - A * y)
+end
+
+"""
+    residual_hessian(P, x, y, v) -> M_θ(v) = Σₗ vₗ ∇²rₗ(θ)
+
+Residual part of the Hessian evaluated with an arbitrary vector `v` in place of the residual,
+so that `hessian = JᵀJ + residual_hessian(P, x, y, r(θ))`. Its yy-block vanishes (the model is
+linear in y).
+"""
+function residual_hessian(P::PsfProblem, x, y, v)
+    _, A1, A2 = atoms(P, x, Val(2))
+    return _residual_hessian(P, A1, A2, y, v)
+end
+
+function _residual_hessian(P, A1, A2, y, v)
     p = nblocks(P)
+    M = zeros(p + ncoef(P), p + ncoef(P))
     for (i, J_i) in enumerate(blockranges(P))
-        H[i, i] -= dot(r, A2[:, J_i] * y[J_i])
+        M[i, i] = -dot(v, A2[:, J_i] * y[J_i])
         for j in J_i
-            v = dot(r, view(A1, :, j))
-            H[i, p+j] -= v
-            H[p+j, i] -= v
+            M[i, p+j] = M[p+j, i] = -dot(v, view(A1, :, j))
         end
     end
-    return H
+    return M
 end
 
 # --------------------------------------------------------------- variable projection (x only)
