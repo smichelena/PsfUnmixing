@@ -15,16 +15,6 @@ function generate_spike_groups(rng::AbstractRNG, a::Real, b::Real, Δ::Real, p::
     return groups[randperm(rng, p)]
 end
 
-"""
-    min_separation(groups) -> Float64
-
-Minimal distance between any two spikes across all groups (`Inf` for fewer than two spikes).
-"""
-function min_separation(groups)
-    s = sort!(reduce(vcat, groups; init = Float64[]))
-    return length(s) < 2 ? Inf : minimum(diff(s))
-end
-
 function place_spikes(rng::AbstractRNG, a::Float64, b::Float64, Δ::Float64, n::Int)
     a < b || error("require a < b")
     Δ > 0 || error("require Δ > 0")

@@ -98,18 +98,6 @@ function hessian(P::PsfProblem, x, y, z)
     return J' * J + _residual_hessian(P, A1, A2, y, z - A * y)
 end
 
-"""
-    residual_hessian(P, x, y, v) -> M_θ(v) = Σₗ vₗ ∇²rₗ(θ)
-
-Residual part of the Hessian evaluated with an arbitrary vector `v` in place of the residual,
-so that `hessian = JᵀJ + residual_hessian(P, x, y, r(θ))`. Its yy-block vanishes (the model is
-linear in y).
-"""
-function residual_hessian(P::PsfProblem, x, y, v)
-    _, A1, A2 = atoms(P, x, Val(2))
-    return _residual_hessian(P, A1, A2, y, v)
-end
-
 function _residual_hessian(P, A1, A2, y, v)
     p = nblocks(P)
     M = zeros(p + ncoef(P), p + ncoef(P))
@@ -161,6 +149,3 @@ function schur_x(H::AbstractMatrix, p::Int; reg = 1e-8)
     X, Y = 1:p, (p+1):size(H, 1)
     return H[X, X] - H[X, Y] * (Symmetric(H[Y, Y] + reg * I) \ H[Y, X])
 end
-
-"Projected Hessian H_vp(x)  (Eq. projected-hessian)."
-hessian_vp(P::PsfProblem, x, z; reg = 1e-8) = schur_x(hessian_lifted(P, x, z), nblocks(P); reg)

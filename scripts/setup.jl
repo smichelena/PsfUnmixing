@@ -15,26 +15,31 @@ figures_path(name) = joinpath(OUT, "figures", name)
 
 # ---------------------------------------------------------------- paper constants (Sec. V)
 const WMIN, WMAX = 1e-3, 1e-2   # kernel widths; Ω = [arclength(WMIN), arclength(WMAX)]^p
-const T = 1.0                   # spike locations and sampling grid live in [-T, T]
+const T = 1.0                   # length of the signal window (Sec. V)
+const WINDOW = (-T / 2, T / 2)  # sampling grid AND spike locations
 const DELTA = 5e-3              # minimal separation Δ
 const DICT_SEED = 20250208      # one dictionary per (p, q), shared by all experiments
 
+"Sampling grid of `N` equispaced points on `window` (both ends included)."
+sampling_grid(N; window = WINDOW) = collect(range(window..., length = N))
+
+"Unit-energy kernel whose atoms sampled on the `N`-point grid of `window` have unit norm (scale = √h)."
+normalized_kernel(u, N; window = WINDOW) = NormalizedLaplaceKernel(u, WMIN; scale = sqrt((window[2] - window[1]) / (N - 1)))
+
 """
     paper_problem(; u, p, q, N, Δ = DELTA, dict_rng = MersenneTwister(DICT_SEED + 10_000p + q),
-                  kernel = UnitSpeedLaplaceKernel(u, WMIN))
+                  kernel = normalized_kernel(u, N; window), window = WINDOW)
 
-Instance of Sec. V: N samples on [-T, T], a random dictionary of p blocks of q spikes with
-minimal separation Δ, and Ω = [arclength(WMIN), arclength(WMAX)]^p in the kernel's shape
-coordinate (unit-speed u-Laplace kernel by default). By default the dictionary depends only on
-(p, q) and reproduces the dictionaries of the submitted basin and trace figures bit for bit.
-The pre-refactor stability and convergence-region scripts used
-`MersenneTwister(1234 + 1_000_000p + 10_000q)` and `MersenneTwister(20250209 + 10_000p + q)`.
+Instance of Sec. V: N samples on the window [-T/2, T/2], a random dictionary of p blocks of q spikes
+in the same window with minimal separation Δ, and Ω = [arclength(WMIN), arclength(WMAX)]^p in the
+kernel's shape coordinate (unit-energy, unit-speed u-Laplace kernel by default). The dictionary depends
+only on (p, q) (and Δ).
 """
 function paper_problem(; u, p, q, N, Δ = DELTA, dict_rng = MersenneTwister(DICT_SEED + 10_000p + q),
-                       kernel = UnitSpeedLaplaceKernel(u, WMIN))
+                       window = WINDOW, kernel = normalized_kernel(u, N; window))
     K = kernel
-    locs = generate_spike_groups(dict_rng, -T, T, Δ, p, q)
-    return PsfProblem(K, collect(range(-T, T, length = N)), locs, arclength(K, WMIN), arclength(K, WMAX))
+    locs = generate_spike_groups(dict_rng, window..., Δ, p, q)
+    return PsfProblem(K, sampling_grid(N; window), locs, arclength(K, WMIN), arclength(K, WMAX))
 end
 
 "Ground truth of Sec. V: x⋆ = centre of Ω, y⋆ = 1."

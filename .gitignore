@@ -2,3 +2,12 @@
 /results/
 /quick/
 .CondaPkg/
+/figures_archive/
+/results_archive/
+/revision/
+/md_archive/
+*.pdf
+*.tex
+*.log
+*.aux
+

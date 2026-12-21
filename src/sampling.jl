@@ -21,138 +21,75 @@ function noise(rng::AbstractRNG, s::AbstractVector, snr_db::Real)
 end
 
 """
-    perturb_rho(rng, S, xstar, ystar, ε) -> (x, y)
+    Progress(n; label = "", dt)
 
-Random θ = (x, y) at unmixing-metric distance ρ(θ, θ⋆) = ε (Gaussian direction).
+Thread-safe progress meter over `n` units of work: call `tick!(pr, k = 1)` from any thread as units complete
+(`tick!(nothing)` is a no-op). Prints `label: done/n (pct%), elapsed …, ETA … (clock time)` to stderr and flushes it:
+in place on a terminal (at most every `dt = 1` s), one line every `dt = 30` s when stderr is a file or a pipe (Julia
+block-buffers a redirected stderr, so without the flush a log stays empty), and once at the start and at completion.
+The ETA extrapolates the rate over the last 10 minutes (not the mean since the start, so a suspended run recovers
+within one print).
 """
-function perturb_rho(rng::AbstractRNG, S, xstar, ystar, ε)
-    dx, dy = randn(rng, length(xstar)), randn(rng, length(ystar))
-    s = ε / rho(S, ystar, dx, dy)
-    return xstar .+ s .* dx, ystar .+ s .* dy
+mutable struct Progress
+    n::Int
+    label::String
+    dt::Float64
+    tty::Bool
+    t0::Float64
+    lock::ReentrantLock
+    done::Threads.Atomic{Int}
+    last::Threads.Atomic{Float64}    # time of the last print
+    shown::Int                       # count at the last print (under `lock`)
+    hist::Vector{Tuple{Float64,Int}} # (time, count) of recent prints, for the ETA rate (under `lock`)
 end
 
-"""
-    perturb_l2(rng, xstar, ε; positive = false)
-
-Random x with ‖x − x⋆‖ = ε. The direction is Gaussian, or uniform on the positive orthant
-cube if `positive = true` (only widens the kernels).
-"""
-function perturb_l2(rng::AbstractRNG, xstar, ε; positive::Bool = false)
-    d = positive ? rand(rng, length(xstar)) : randn(rng, length(xstar))
-    return xstar .+ (ε / norm(d)) .* d
+function Progress(n::Integer; label::AbstractString = "", dt::Real = stderr isa Base.TTY ? 1.0 : 30.0)
+    t = time()
+    pr = Progress(n, label, dt, stderr isa Base.TTY, t, ReentrantLock(), Threads.Atomic{Int}(0), Threads.Atomic{Float64}(t), -1, Tuple{Float64,Int}[])
+    n > 0 && lock(() -> report(pr, 0, t), pr.lock)
+    return pr
 end
 
-# spectral norm of a symmetric matrix
-symnorm(M) = maximum(abs, eigvals(Symmetric(M)))
-
-"""
-    sweep_ls(rng, P, z, xstar, ystar, S, εs; trials) -> (; λstar, λmin, env)
-
-Least-squares landscape probe. For each ε in `εs`, draw `trials` points θ at ρ-distance ε
-and record the smallest Hessian eigenvalue `λmin` and the largest Weyl envelope
-`env = ‖H(θ) − H(θ⋆)‖` (Eq. weyl). `λstar = λ_min(H(θ⋆))`.
-"""
-function sweep_ls(rng::AbstractRNG, P::PsfProblem, z, xstar, ystar, S, εs; trials::Int)
-    Hstar = hessian(P, xstar, ystar, z)
-    λmin, env = fill(Inf, length(εs)), fill(-Inf, length(εs))
-    for (i, ε) in enumerate(εs), _ in 1:trials
-        x, y = perturb_rho(rng, S, xstar, ystar, ε)
-        H = hessian(P, x, y, z)
-        λmin[i] = min(λmin[i], eigmin(Symmetric(H)))
-        env[i] = max(env[i], symnorm(H - Hstar))
-    end
-    return (λstar = eigmin(Symmetric(Hstar)), λmin, env)
+tick!(::Nothing, k::Integer = 1) = nothing
+function tick!(pr::Progress, k::Integer = 1)
+    n = Threads.atomic_add!(pr.done, Int(k)) + Int(k)
+    t = time()
+    (n >= pr.n || t - pr.last[] >= pr.dt) && lock(() -> report(pr, n, t), pr.lock)
+    return nothing
 end
 
-"""
-    sweep_vp(rng, P, z, xstar, εs; trials, positive = false)
-        -> (; λstar, βstar, λmin, env_vp, env_lift, lemma)
-
-Variable-projection landscape probe. For each ε, draw `trials` points x at ℓ₂-distance ε
-(see `perturb_l2`) and record:
-- `λmin`: smallest projected-Hessian eigenvalue;
-- `env_vp`: largest Weyl envelope ‖H_vp(x) − H_vp(x⋆)‖;
-- `env_lift`: largest lifted envelope ‖H(θ(x)) − H(θ(x⋆))‖ (Lemma thm:projected-envelope with K = 1);
-- `lemma`: smallest two-point Lemma bound λ_min(H_vp(x⋆)) − (1 + β(x))(1 + β(x⋆))‖H(θ(x)) − H(θ(x⋆))‖.
-`λstar = λ_min(H_vp(x⋆))`, `βstar = β(x⋆)` (see `coupling_beta`).
-"""
-function sweep_vp(rng::AbstractRNG, P::PsfProblem, z, xstar, εs; trials::Int, positive::Bool = false)
-    p, n = nblocks(P), length(εs)
-    Hl_star = hessian_lifted(P, xstar, z)
-    Hvp_star = schur_x(Hl_star, p)
-    λstar = eigmin(Symmetric(Hvp_star))
-    βstar = coupling_beta(P, xstar, z; H = Hl_star)
-    λmin, env_vp, env_lift, lemma = fill(Inf, n), fill(-Inf, n), fill(-Inf, n), fill(Inf, n)
-    for (i, ε) in enumerate(εs), _ in 1:trials
-        x = perturb_l2(rng, xstar, ε; positive)
-        Hl = hessian_lifted(P, x, z)
-        Hvp = schur_x(Hl, p)
-        Δlift = symnorm(Hl - Hl_star)
-        λmin[i] = min(λmin[i], eigmin(Symmetric(Hvp)))
-        env_vp[i] = max(env_vp[i], symnorm(Hvp - Hvp_star))
-        env_lift[i] = max(env_lift[i], Δlift)
-        lemma[i] = min(lemma[i], λstar - (1 + coupling_beta(P, x, z; H = Hl)) * (1 + βstar) * Δlift)
-    end
-    return (; λstar, βstar, λmin, env_vp, env_lift, lemma)
+function report(pr::Progress, n, t)
+    n > pr.shown || return                                        # a later count was already printed
+    (n == 0 || n >= pr.n || t - pr.last[] >= pr.dt) || return
+    pr.shown = n; pr.last[] = t
+    push!(pr.hist, (t, n))
+    while length(pr.hist) > 2 && t - pr.hist[1][1] > 600; popfirst!(pr.hist); end   # 10 min window, ≥ 2 prints
+    (t1, n1) = pr.hist[1]
+    el = t - pr.t0; eta = n > n1 ? (t - t1) * (pr.n - n) / (n - n1) : NaN
+    msg = string(isempty(pr.label) ? "" : pr.label * ": ", n, "/", pr.n, " (", floor(Int, 100n / pr.n), "%), elapsed ", hms(el),
+                 n >= pr.n ? ", done" : isfinite(eta) ? string(", ETA ", hms(eta), " (", Libc.strftime("%H:%M", t + eta), ")") : "")
+    pr.tty ? print(stderr, "\r", msg, "\e[K", n >= pr.n ? "\n" : "") : println(stderr, Libc.strftime("%H:%M:%S ", t), msg)
+    flush(stderr)
+    return
 end
-
-"""
-    probe_vp(rng, P, z, xstar, εs; trials, positive = false) -> Vector{NamedTuple}
-
-One record per sampled x at ℓ₂-distance ε from x⋆ (`trials` per ε), for analyses in any
-topology: `(eps, dx = ‖x − x⋆‖, dy = ‖ŷ(x) − ŷ(x⋆)‖, λmin = λ_min(H_vp(x)),
-env_vp = ‖H_vp(x) − H_vp(x⋆)‖, env_lift = ‖H(θ(x)) − H(θ(x⋆))‖, β = β(x))`.
-The lifted distance is then ρ̄(θ(x), θ(x⋆)) = (σ2‖ŷ(x⋆)‖ + σ1) dx + σ1 dy.
-"""
-function probe_vp(rng::AbstractRNG, P::PsfProblem, z, xstar, εs; trials::Int, positive::Bool = false)
-    p = nblocks(P)
-    ystar = yhat(P, xstar, z)
-    Hl_star = hessian(P, xstar, ystar, z)
-    Hvp_star = schur_x(Hl_star, p)
-    recs = NamedTuple[]
-    for ε in εs, _ in 1:trials
-        x = perturb_l2(rng, xstar, ε; positive)
-        y = yhat(P, x, z)
-        Hl = hessian(P, x, y, z)
-        Hvp = schur_x(Hl, p)
-        push!(recs, (eps = ε, dx = norm(x - xstar), dy = norm(y - ystar), λmin = eigmin(Symmetric(Hvp)),
-                     env_vp = symnorm(Hvp - Hvp_star), env_lift = symnorm(Hl - Hl_star),
-                     β = coupling_beta(P, x, z; H = Hl)))
-    end
-    return identity.(recs)
-end
+hms(s) = (s = round(Int, s); (h, m) = divrem(s, 3600); (m, s) = divrem(m, 60);
+          h > 0 ? string(h, "h", lpad(m, 2, '0'), "m") : m > 0 ? string(m, "m", lpad(s, 2, '0'), "s") : string(s, "s"))
 
 """
     tmap(f, xs; label = "")
 
-Threaded `map` preserving order (start Julia with `-t auto`). Prints progress if `label`
-is non-empty.
+Threaded `map` preserving order (start Julia with `-t auto`). Items are handed out one at a time (`:greedy` scheduler, so
+expensive items do not pile up on one thread as with contiguous chunks) in a fixed shuffled order (the ETA is then not
+biased by the ordering of `xs`). `f` must not depend on the execution order (every job draws from its own
+`seeded_rng`). Shows a `Progress` meter if `label` is non-empty.
 """
 function tmap(f, xs; label::AbstractString = "")
     xs = collect(xs)
     out = Vector{Any}(undef, length(xs))
-    done = Threads.Atomic{Int}(0)
-    Threads.@threads :dynamic for i in eachindex(xs)
+    pr = isempty(label) ? nothing : Progress(length(xs); label)
+    Threads.@threads :greedy for i in randperm(MersenneTwister(0), length(xs))
         out[i] = f(xs[i])
-        n = Threads.atomic_add!(done, 1) + 1
-        isempty(label) || (print(stderr, "\r$label: $n/$(length(xs))"); n == length(xs) && println(stderr))
+        tick!(pr)
     end
     return identity.(out)
 end
-
-"""
-    meanstd(vs) -> (mean, std)
-
-Mean and standard deviation across realizations: `vs` is a vector of scalars, or of
-equal-length vectors (elementwise statistics). The std of a single realization is NaN.
-"""
-meanstd(vs::AbstractVector{<:Real}) = (mean(vs), std(vs))
-meanstd(vs) = (M = reduce(hcat, vs); (vec(mean(M, dims = 2)), vec(std(M, dims = 2))))
-
-"""
-    summarize(results) -> NamedTuple
-
-For a vector of NamedTuples (one per realization), `(mean, std)` of every field, e.g.
-`summarize(res).min_eig == (mean_vector, std_vector)`.
-"""
-summarize(results) = (ks = keys(first(results)); NamedTuple{ks}(Tuple(meanstd(getfield.(results, k)) for k in ks)))
