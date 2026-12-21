@@ -1,184 +1,151 @@
-using Random
-using Base.Threads: @threads
-
-
-function single_block(k, theta, locations, grid)
-    return hcat([k(theta, grid .- t_l) for t_l in locations]...)
-end
-
-function multi_block(k, theta_vec, locations_vec, grid)
-    blocks = [single_block(k, θ, locs, grid) for (θ, locs) in zip(theta_vec, locations_vec)]
-    return hcat(blocks...)
-end
-
-using Random
-
-function sample_from_intervals(
-	rng::AbstractRNG,
-	intervals::Vector{Tuple{Float64, Float64}},
-)
-	lengths = map(iv -> max(iv[2] - iv[1], 0.0), intervals)
-	total = sum(lengths)
-	total <= 0 && error("No available space left to sample from.")
-
-	u = rand(rng) * total
-	acc = 0.0
-	for (iv, len) in zip(intervals, lengths)
-		if u <= acc + len
-			return iv[1] + (u - acc)
-		end
-		acc += len
-	end
-	return intervals[end][2]  # numerical fallback
-end
-
-function subtract_interval(
-	intervals::Vector{Tuple{Float64, Float64}},
-	L::Float64,
-	R::Float64,
-)
-	L > R && return intervals
-	out = Tuple{Float64, Float64}[]
-	for (a, b) in intervals
-		if R <= a || L >= b
-			push!(out, (a, b))
-		else
-			if a < L
-				push!(out, (a, min(L, b)))
-			end
-			if R < b
-				push!(out, (max(R, a), b))
-			end
-		end
-	end
-	filter!(iv -> iv[2] - iv[1] > 0.0, out)
-	return out
-end
-
-# --- main sampler: force one pair at distance Δ ---
+# Separable PSF-unmixing model (Secs. II and IV, main.tex).
+#
+# Notation follows the paper: nonlinear shape parameters x ∈ Ω = [xmin, xmax]^p, linear
+# weights y ∈ ℝ^d with d = Σᵢ qᵢ, observation z = A(x)y + w, residual r(θ) = z − A(x)y,
+# loss L(θ) = ½‖r(θ)‖², θ = (x, y). Column j of A(x) is g(x_i, t − t_j) where i is the block
+# (group) containing location t_j.
 
 """
-Generate N spikes in [a,b] with minimum pairwise distance ≥ Δ,
-AND force (t0,t1) to be exactly Δ apart.
+    PsfProblem(kernel, t, locs, xmin, xmax)
 
-Algorithm:
-- pick t0 uniform in [a,b]
-- pick t1 = t0 ± Δ uniformly among feasible signs
-- for all spikes, enforce min separation via exclusion radius Δ/2
-- sample the remaining spikes uniformly from remaining allowed set
+PSF-unmixing instance: sampling grid `t` (length N), spike locations `locs[i]` of block
+i = 1..p, and feasible set Ω = [xmin, xmax]^p for the shape parameters.
 """
-function place_spikes(rng::AbstractRNG, a::Float64, b::Float64, Δ::Float64,
-	N::Int;
-	max_tries_for_pair::Int = 100_000)
-	a < b || error("Require a < b.")
-	Δ > 0 || error("Require Δ > 0 for a forced-distance pair.")
-	N ≥ 2 || error("Need N ≥ 2 to force a pair.")
-
-	# Quick feasibility check for just placing two points at distance Δ
-	(b - a) < Δ && error(
-		"Impossible: interval length (b-a) < Δ, cannot place two spikes Δ apart.",
-	)
-
-	r = Δ
-
-	# Step 1-2: sample (t0,t1) with t1=t0±Δ, resampling t0 if needed
-	t0 = 0.0
-	t1 = 0.0
-	for _ in 1:max_tries_for_pair
-		t0 = a + rand(rng) * (b - a)
-
-		candidates = Float64[]
-		(a <= t0 - Δ <= b) && push!(candidates, t0 - Δ)
-		(a <= t0 + Δ <= b) && push!(candidates, t0 + Δ)
-
-		if !isempty(candidates)
-			t1 = candidates[rand(rng, 1:length(candidates))]
-			break
-		end
-	end
-	(t1 == 0.0 && t0 == 0.0) &&
-		error("Failed to sample a feasible forced pair; unexpected.")
-
-	# Now enforce min-separation constraints by removing exclusion windows for t0 and t1
-	allowed = [(a, b)]
-	allowed = subtract_interval(allowed, max(a, t0 - r), min(b, t0 + r))
-	allowed = subtract_interval(allowed, max(a, t1 - r), min(b, t1 + r))
-
-	spikes = Float64[t0, t1]
-
-	# Step 3+: sample remaining spikes uniformly from allowed set, excluding Δ/2 neighborhoods
-	for k in 3:N
-		isempty(allowed) && error(
-			"Ran out of space before placing all spikes. Reduce N or Δ, or widen [a,b].",
-		)
-		t = sample_from_intervals(rng, allowed)
-		push!(spikes, t)
-		allowed = subtract_interval(allowed, max(a, t - r), min(b, t + r))
-	end
-
-	return spikes
+struct PsfProblem{K}
+    kernel::K
+    t::Vector{Float64}
+    locs::Vector{Vector{Float64}}
+    xmin::Float64
+    xmax::Float64
 end
 
+"Number of blocks p (= number of nonlinear parameters)."
+nblocks(P::PsfProblem) = length(P.locs)
 
-function assign_to_groups(
-	rng::AbstractRNG,
-	spikes::Vector{Float64},
-	p::Int,
-	d::Int;
-	shuffle_groups::Bool = true,
-)
-	length(spikes) == p*d || error(
-		"Need exactly p*d spikes to assign (got $(length(spikes)), expected $(p*d)).",
-	)
-	perm = randperm(rng, length(spikes))
-	s = spikes[perm]
-	groups = [s[((i-1)*d+1):(i*d)] for i in 1:p]
-	if shuffle_groups
-		groups = groups[randperm(rng, p)]
-	end
-	return groups
-end
+"Number of columns d of A(x) (= number of linear parameters)."
+ncoef(P::PsfProblem) = sum(length, P.locs)
 
-function generate_spike_groups(
-	rng::AbstractRNG,
-	a::Real,
-	b::Real,
-	Δ::Real,
-	p::Int,
-	d::Int,
-)
-	N = p*d
-	spikes = place_spikes(rng, float(a), float(b), float(Δ), N)
-	groups = assign_to_groups(rng, spikes, p, d)
-	return groups
+"Column ranges of the blocks of A(x)."
+function blockranges(P::PsfProblem)
+    stops = cumsum(length.(P.locs))
+    return [(stop-length(l)+1):stop for (stop, l) in zip(stops, P.locs)]
 end
 
 """
-	min_separation(groups::AbstractVector{<:AbstractVector})
+    atoms(P, x, Val(n)) -> (A, A₁, …, Aₙ)
 
-Compute the minimum pairwise separation across *all* spikes contained in a
-vector-of-vectors `groups` (e.g. what `generate_spike_groups` returns).
-
-Returns:
-- `Inf` if there are 0 or 1 total spikes
-- otherwise the minimum absolute difference between any two distinct spikes
+Dictionary A(x) ∈ ℝ^{N×d} and its column-wise derivatives (n ≤ 3): column j of Aₖ is
+∂ᵏ/∂x_iᵏ a_j(x_i), with i the block of column j. Computed in a single pass.
 """
-function min_separation(groups::AbstractVector{<:AbstractVector})
-	all = Float64[]
-	for g in groups
-		append!(all, Float64.(g))
-	end
+function atoms(P::PsfProblem, x::AbstractVector, ::Val{n}) where {n}
+    N, d = length(P.t), ncoef(P)
+    mats = ntuple(_ -> Matrix{Float64}(undef, N, d), Val(n + 1))
+    j = 0
+    for (i, locs_i) in enumerate(P.locs), c in locs_i
+        j += 1
+        @inbounds for m in 1:N
+            g = kernel_derivs(P.kernel, x[i], P.t[m] - c)
+            for k in 1:(n+1)
+                mats[k][m, j] = g[k]
+            end
+        end
+    end
+    return mats
+end
 
-	n = length(all)
-	n ≤ 1 && return Inf
+"Dictionary matrix A(x)."
+dictionary(P::PsfProblem, x) = atoms(P, x, Val(0))[1]
 
-	sort!(all)
-	mind = Inf
-	@inbounds for i in 2:n
-		d = all[i] - all[i-1]  # sorted => nonnegative
-		if d < mind
-			mind = d
-		end
-	end
-	return mind
+"""
+    block(P, i, xi, k) -> ∂ₖAᵢ(xᵢ) ∈ ℝ^{N×qᵢ}
+
+k-th derivative of the i-th column block (Lemma thm:sigmas).
+"""
+block(P::PsfProblem, i::Int, xi::Real, k::Int) =
+    [kernel_derivs(P.kernel, xi, tm - c)[k+1] for tm in P.t, c in P.locs[i]]
+
+# N×p matrix whose i-th column is Σ_{j ∈ block i} y_j M[:, j]  (i.e. (DA(x)[eᵢ]) y for M = A₁)
+function blockcombine(P::PsfProblem, M::AbstractMatrix, y::AbstractVector)
+    return reduce(hcat, [M[:, J] * y[J] for J in blockranges(P)])
+end
+
+# ---------------------------------------------------------------- least squares (θ = (x, y))
+
+"Residual r(θ) = z − A(x)y  (Eq. residual)."
+residual(P::PsfProblem, x, y, z) = z - dictionary(P, x) * y
+
+"Loss L(θ) = ½‖z − A(x)y‖²  (Eq. lstq)."
+loss(P::PsfProblem, x, y, z) = sum(abs2, residual(P, x, y, z)) / 2
+
+"""
+    jacobian(P, x, y) -> J(θ) ∈ ℝ^{N×(p+d)}
+
+Jacobian of the residual, `J = −[(DA(x)[·])y, A(x)]`; columns ordered as θ = (x, y).
+"""
+function jacobian(P::PsfProblem, x, y)
+    A, A1 = atoms(P, x, Val(1))
+    return -hcat(blockcombine(P, A1, y), A)
+end
+
+"""
+    hessian(P, x, y, z) -> H(θ) ∈ ℝ^{(p+d)×(p+d)}
+
+Full Hessian of the loss, `H = JᵀJ + Σₗ rₗ ∇²rₗ` (proof of Thm. least-squares-basin).
+"""
+function hessian(P::PsfProblem, x, y, z)
+    A, A1, A2 = atoms(P, x, Val(2))
+    J = -hcat(blockcombine(P, A1, y), A)
+    return J' * J + _residual_hessian(P, A1, A2, y, z - A * y)
+end
+
+function _residual_hessian(P, A1, A2, y, v)
+    p = nblocks(P)
+    M = zeros(p + ncoef(P), p + ncoef(P))
+    for (i, J_i) in enumerate(blockranges(P))
+        M[i, i] = -dot(v, A2[:, J_i] * y[J_i])
+        for j in J_i
+            M[i, p+j] = M[p+j, i] = -dot(v, view(A1, :, j))
+        end
+    end
+    return M
+end
+
+# --------------------------------------------------------------- variable projection (x only)
+
+"Optimal linear weights ŷ(x) = A(x)⁺z."
+yhat(P::PsfProblem, x, z) = dictionary(P, x) \ z
+
+"Projected residual (I − A(x)A(x)⁺)z."
+residual_vp(P::PsfProblem, x, z) = (A = dictionary(P, x); z - A * (A \ z))
+
+"Projected loss L_vp(x) = ½‖(I − A(x)A(x)⁺)z‖²  (Eq. projected-lstq)."
+loss_vp(P::PsfProblem, x, z) = sum(abs2, residual_vp(P, x, z)) / 2
+
+"""
+    jacobian_vp(P, x, z) -> ℝ^{N×p}
+
+Kaufman approximation of the projected-residual Jacobian, `−(I − AA⁺)(DA(x)[·])ŷ(x)`. It
+yields the exact gradient `∇L_vp = jacobian_vpᵀ residual_vp`.
+"""
+function jacobian_vp(P::PsfProblem, x, z)
+    A, A1 = atoms(P, x, Val(1))
+    F = qr(A, ColumnNorm())   # pivoted: tolerates numerically rank-deficient A far from x⋆
+    B = blockcombine(P, A1, F \ z)
+    Q = Matrix(F.Q)
+    return -(B - Q * (Q' * B))
+end
+
+"Full Hessian on the optimal-value surface, H(θ(x)) with θ(x) = (x, ŷ(x))."
+hessian_lifted(P::PsfProblem, x, z) = hessian(P, x, yhat(P, x, z), z)
+
+"""
+    schur_x(H, p; reg = 1e-8) -> H_xx − H_xy (H_yy + reg·I)⁻¹ H_yx
+
+Schur complement on the first `p` coordinates. Applied to `hessian_lifted` it gives the
+projected Hessian H_vp(x) = Dθ(x)ᵀ H(θ(x)) Dθ(x)  (Eq. projected-hessian). H_yy = AᵀA; the
+small shift `reg` keeps it invertible far from x⋆, where A(x) can be numerically rank deficient.
+"""
+function schur_x(H::AbstractMatrix, p::Int; reg = 1e-8)
+    X, Y = 1:p, (p+1):size(H, 1)
+    return H[X, X] - H[X, Y] * (Symmetric(H[Y, Y] + reg * I) \ H[Y, X])
 end
